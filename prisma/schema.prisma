@@ -23,15 +23,16 @@ model attachments {
 }
 
 model comments {
-  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  ticket_id    String        @db.Uuid
-  user_id      String        @db.Uuid
-  comment_text String
-  created_at   DateTime?     @default(now()) @db.Timestamptz(6)
-  updated_at   DateTime?     @default(now()) @db.Timestamptz(6)
-  attachments  attachments[]
-  tickets      tickets       @relation(fields: [ticket_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_comment_ticket")
-  users        users         @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_comment_user")
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ticket_id     String          @db.Uuid
+  user_id       String          @db.Uuid
+  comment_text  String
+  created_at    DateTime?       @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime?       @default(now()) @db.Timestamptz(6)
+  attachments   attachments[]
+  tickets       tickets         @relation(fields: [ticket_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_comment_ticket")
+  users         users           @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_comment_user")
+  notifications notifications[]
 }
 
 model project_members {
@@ -89,6 +90,8 @@ model tickets {
   users_tickets_assigned_toTousers users?                 @relation("tickets_assigned_toTousers", fields: [assigned_to], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_ticket_assignee")
   users_tickets_created_byTousers  users                  @relation("tickets_created_byTousers", fields: [created_by], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_ticket_creator")
   projects                         projects               @relation(fields: [project_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_ticket_project")
+  notifications                    notifications[]
+
   @@unique([ticket_number, project_id])
 }
 
@@ -100,6 +103,7 @@ model users {
   password_hash                      String
   role                               String                 @db.VarChar(20)
   created_at                         DateTime?              @default(now()) @db.Timestamptz(6)
+ department  String?  @db.VarChar(100)
   attachments                        attachments[]
   comments                           comments[]
   project_members                    project_members[]
@@ -109,8 +113,10 @@ model users {
   tickets_tickets_created_byTousers  tickets[]              @relation("tickets_created_byTousers")
   refresh_tokens                     refresh_tokens[]
   super_admin_of_projects            projects[]             @relation("ProjectSuperAdmin")
-  department                         String?                @db.VarChar(100)
+  notifications_received             notifications[]        @relation("notification_recipient")
+  notifications_sent                 notifications[]        @relation("notification_actor")
 }
+
 model refresh_tokens {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id    String    @db.Uuid
@@ -118,4 +124,21 @@ model refresh_tokens {
   expires_at DateTime  @db.Timestamptz(6)
   created_at DateTime? @default(now()) @db.Timestamptz(6)
   users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_refresh_token_user")
+}
+
+model notifications {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String    @db.Uuid // who receives it (P2)
+  actor_id   String    @db.Uuid // who triggered it (P1)
+  ticket_id  String    @db.Uuid
+  comment_id String?   @db.Uuid
+  type       String    @default("mention")
+  message    String
+  is_read    Boolean   @default(false)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+
+  recipient  users     @relation("notification_recipient", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  actor      users     @relation("notification_actor", fields: [actor_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  tickets    tickets   @relation(fields: [ticket_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  comments   comments? @relation(fields: [comment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }

@@ -289,7 +289,7 @@ router.delete("/:id", authenticate, requireRole(["Admin"]), async (req: Request,
 });
 
 // ─────────────────────────────────────────────
-// COMMENTS — with @mention support
+// COMMENTS — with @mention support + notifications
 // ─────────────────────────────────────────────
 
 // POST /api/tickets/:id/comments — any authenticated user
@@ -305,14 +305,30 @@ router.post("/:id/comments", authenticate, async (req: Request, res: Response) =
     const ticket = await prisma.tickets.findUnique({ where: { id: ticketId } });
     if (!ticket) return res.status(404).json({ status: "404", message: "Ticket not found" });
 
+    // Create the comment first — we need its id to attach notifications to it
+    const comment = await prisma.comments.create({
+      data: {
+        ticket_id: ticketId,
+        user_id: req.user!.id,
+        comment_text: comment_text.trim(),
+      },
+      include: {
+        users: { select: { id: true, name: true, email: true } },
+      },
+    });
+
     // Extract @mentions from comment e.g. "@John" → find user by name
     const mentionRegex = /@(\w+)/g;
     const mentionedNames = [...comment_text.matchAll(mentionRegex)].map((m) => m[1]);
 
-    // Log mentions in activity log
     if (mentionedNames.length > 0) {
+      // Only match users who are actually members of this ticket's project —
+      // otherwise "@John" could resolve to an unrelated John elsewhere
       const mentionedUsers = await prisma.users.findMany({
-        where: { name: { in: mentionedNames } },
+        where: {
+          name: { in: mentionedNames },
+          project_members: { some: { project_id: ticket.project_id } },
+        },
         select: { id: true, name: true },
       });
 
@@ -324,19 +340,23 @@ router.post("/:id/comments", authenticate, async (req: Request, res: Response) =
             action: `mentioned ${mentionedUsers.map((u) => "@" + u.name).join(", ")} in a comment`,
           } as any,
         });
+
+        // Notify everyone mentioned, except if someone @mentions themselves
+        const recipients = mentionedUsers.filter((u) => u.id !== req.user!.id);
+        if (recipients.length > 0) {
+          await prisma.notifications.createMany({
+            data: recipients.map((u) => ({
+              user_id: u.id,
+              actor_id: req.user!.id,
+              ticket_id: ticketId,
+              comment_id: comment.id,
+              type: "mention",
+              message: "mentioned you in a comment",
+            })),
+          });
+        }
       }
     }
-
-    const comment = await prisma.comments.create({
-      data: {
-        ticket_id: ticketId,
-        user_id: req.user!.id,
-        comment_text: comment_text.trim(),
-      },
-      include: {
-        users: { select: { id: true, name: true, email: true } },
-      },
-    });
 
     res.status(201).json({ status: "201", message: "Comment added successfully", comment });
   } catch (error: any) {
