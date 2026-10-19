@@ -4,8 +4,6 @@ import multer from "multer";
 import routes from "./routes";
 import { supabase } from "./lib/supabase";
 
-
-
 const app = express();
 
 const frontendOrigin = process.env.FRONTEND_URL;
@@ -13,6 +11,7 @@ const allowedOrigins = new Set(
   [
     frontendOrigin,
     "http://localhost:3000",
+    "http://localhost:5173", // CHANGED: Vite default
   ].filter((origin): origin is string => Boolean(origin))
 );
 
@@ -38,40 +37,36 @@ app.use(express.json());
 
 app.use("/api", routes);
 
-
 const PORT = process.env.PORT || 3000;
-app.get("/test-supabase", async (req, res) => {
-  try {
-    console.log("🔍 Testing Supabase connection...");
-    console.log("URL:", process.env.SUPABASE_URL);
-    console.log("Bucket:", process.env.SUPABASE_BUCKET);
 
-    const { data, error } = await supabase.storage
-      .from(process.env.SUPABASE_BUCKET!)
-      .list();
+// CHANGED: only available outside production (it was public and listed your bucket files)
+if (process.env.NODE_ENV !== "production") {
+  app.get("/test-supabase", async (req, res) => {
+    try {
+      const { data, error } = await supabase.storage
+        .from(process.env.SUPABASE_BUCKET!)
+        .list();
 
-    if (error) {
-      console.error("❌ Supabase error:", error);
+      if (error) {
+        console.error("❌ Supabase error:", error);
+        return res.status(500).json({
+          message: "Supabase connection failed",
+          error: error.message,
+          details: error,
+        });
+      }
+
+      return res.json({ message: "Supabase connected!", files: data });
+    } catch (error) {
+      console.error("❌ Error:", error);
       return res.status(500).json({
-        message: "Supabase connection failed",
-        error: error.message,
-        details: error
+        message: "Error connecting to Supabase",
+        error: error instanceof Error ? error.message : "Unknown error",
       });
     }
+  });
+}
 
-    console.log("✅ Supabase connected!");
-    return res.json({
-      message: "Supabase connected!",
-      files: data
-    });
-  } catch (error) {
-    console.error("❌ Error:", error);
-    return res.status(500).json({
-      message: "Error connecting to Supabase",
-      error: error instanceof Error ? error.message : "Unknown error"
-    });
-  }
-});
 // 404 handler - must come after all routes
 app.use((req, res) => {
   res.status(404).json({ status: "404", message: `No route for ${req.method} ${req.originalUrl}` });

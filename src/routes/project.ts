@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import prisma from "../lib/prisma";
 import { authenticate, requireRole, requireProjectSuperAdmin } from "../middleware/auth";
 import { DEPARTMENTS } from "../constants/departments";
+import { invalidate, cacheKey } from "../lib/cache"; // CHANGED
 
 const router = Router();
 
@@ -88,6 +89,10 @@ router.post(
           },
         },
       });
+
+      // CHANGED: the creator's cached dashboard lists projects, so drop it,
+      // otherwise the new project is missing for up to 60s
+      await invalidate(cacheKey.dashboard(userId));
 
       res.status(201).json({
         message: "Project created successfully",
@@ -331,6 +336,10 @@ router.post(
         }
       }
 
+      // CHANGED: newly added members now belong to this project, so drop
+      // their cached dashboards
+      await invalidate(...addedMembers.map((m) => cacheKey.dashboard(m.user_id)));
+
       res.status(201).json({
         status: "201",
         message: "Members added successfully",
@@ -345,5 +354,63 @@ router.post(
     }
   }
 );
+
+// GET /api/project/:projectId/statuses — list statuses for a project, ordered by position
+router.get("/:projectId/statuses", authenticate, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { projectId } = req.params;
+
+    const project = await prisma.projects.findUnique({ where: { id: projectId as string } });
+    if (!project) { res.status(404).json({ status: "404", message: "Project not found" }); return; }
+
+    const statuses = await prisma.statuses.findMany({
+      where: { project_id: projectId as string },
+      orderBy: { position: "asc" },
+    });
+
+    res.json({ status: "200", total: statuses.length, statuses });
+  } catch (error) {
+    console.error("Get statuses error:", error);
+    res.status(500).json({ status: "500", message: "Internal server error" });
+  }
+});
+
+// POST /api/project/:projectId/statuses — add a custom status to a project
+// only `name` is required — color is optional and defaults to null
+router.post("/:projectId/statuses", authenticate, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { projectId } = req.params;
+    const { name, color, position } = req.body;
+
+    if (!name || typeof name !== "string" || !name.trim()) {
+      res.status(400).json({ status: "400", message: "name is required" }); return;
+    }
+
+    const project = await prisma.projects.findUnique({ where: { id: projectId as string } });
+    if (!project) { res.status(404).json({ status: "404", message: "Project not found" }); return; }
+
+    // default new statuses to the end of the list if no position given
+    let finalPosition = position;
+    if (finalPosition === undefined) {
+      const last = await prisma.statuses.findFirst({
+        where: { project_id: projectId as string },
+        orderBy: { position: "desc" },
+      });
+      finalPosition = (last?.position ?? 0) + 1;
+    }
+
+    const created = await prisma.statuses.create({
+      data: { project_id: projectId as string, name: name.trim(), color: color ?? null, position: finalPosition },
+    });
+
+    res.status(201).json({ status: "201", message: "Status created successfully", status_record: created });
+  } catch (error: any) {
+    if (error.code === "P2002") {
+      res.status(409).json({ status: "409", message: "A status with this name already exists in this project" }); return;
+    }
+    console.error("Create status error:", error);
+    res.status(500).json({ status: "500", message: "Internal server error" });
+  }
+});
 
 export default router;

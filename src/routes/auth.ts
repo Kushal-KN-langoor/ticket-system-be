@@ -98,7 +98,7 @@ router.post("/signup", async (req, res) => {
 
     const password_hash = await bcrypt.hash(password, 10);
     const user = await prisma.users.create({
-     data: { name, email: normalizedEmail, password_hash, role: finalRole, department: department ?? null },
+      data: { name, email: normalizedEmail, password_hash, role: finalRole, department: department ?? null },
     });
 
     const accessToken = signAccessToken(user);
